@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verificador em Lote - 1500+ CNPJs</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 30px; background-color: #f4f7f6; color: #333; }
+        .container { max-width: 1000px; margin: auto; background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h2 { color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+        textarea { width: 100%; height: 200px; padding: 12px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; resize: vertical; margin-bottom: 10px; }
+        
+        .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+        button { padding: 12px 20px; cursor: pointer; border: none; border-radius: 4px; font-weight: bold; transition: 0.3s; }
+        .btn-start { background-color: #27ae60; color: white; }
+        .btn-start:hover { background-color: #219150; }
+        .btn-stop { background-color: #e74c3c; color: white; display: none; }
+        .btn-excel { background-color: #2980b9; color: white; display: none; }
+        button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+
+        .stats { display: flex; justify-content: space-between; background: #ecf0f1; padding: 15px; border-radius: 4px; margin-bottom: 20px; font-size: 0.9em; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85em; }
+        th, td { border: 1px solid #dfe6e9; padding: 10px; text-align: left; }
+        th { background-color: #2c3e50; color: white; position: sticky; top: 0; }
+        tr:nth-child(even) { background-color: #f9f9f9; }
+        
+        .status-sim { color: #27ae60; font-weight: bold; }
+        .status-nao { color: #c0392b; font-weight: bold; }
+        .status-erro { color: #7f8c8d; font-style: italic; }
+        
+        .alert { padding: 10px; background-color: #fff3cd; color: #856404; border-radius: 4px; margin-bottom: 15px; border: 1px solid #ffeeba; font-size: 0.85em; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Consulta Simples Nacional - Modo Industrial</h2>
+    
+    <div class="alert">
+        <strong>Atenção:</strong> Para grandes volumes (1.500+), o processo levará cerca de 20 minutos. 
+        Mantenha esta aba aberta e visível para evitar que o navegador reduza a velocidade da consulta.
+    </div>
+
+    <textarea id="cnpjLista" placeholder="Cole aqui seus CNPJs (um por linha)..."></textarea>
+    
+    <div class="controls">
+        <button id="btnIniciar" class="btn-start" onclick="processarLote()">Iniciar Processamento</button>
+        <button id="btnParar" class="btn-stop" onclick="pararProcesso()">Interromper e Gerar Excel</button>
+        <button id="btnExcel" class="btn-excel" onclick="exportarParaExcel()">Baixar Planilha Excel (.csv)</button>
+    </div>
+
+    <div id="statsBox" class="stats" style="display: none;">
+        <span>Processando: <strong id="contagem">0/0</strong></span>
+        <span>Sucessos: <strong id="sucessos">0</strong></span>
+        <span>Falhas: <strong id="falhas">0</strong></span>
+    </div>
+
+    <table id="tabelaResultados" style="display: none;">
+        <thead>
+            <tr>
+                <th>CNPJ</th>
+                <th>Razão Social</th>
+                <th>Simples Nacional</th>
+                <th>Data Exclusão</th>
+            </tr>
+        </thead>
+        <tbody id="corpoTabela"></tbody>
+    </table>
+</div>
+
+<script>
+    let processando = false;
+    let resultadosParaExportar = [];
+    const DELAY_MS = 650; // Delay para evitar bloqueio de IP
+
+    const delay = (ms) => new Promise(res => setTimeout(res, ms));
+
+    function formatarData(iso) {
+        if (!iso) return '-';
+        return iso.split('-').reverse().join('/');
+    }
+
+    function pararProcesso() {
+        processando = false;
+        document.getElementById('btnParar').style.display = 'none';
+        document.getElementById('btnExcel').style.display = 'inline-block';
+    }
+
+    async function processarLote() {
+        const input = document.getElementById('cnpjLista').value;
+        const cnpjs = [...new Set(input.split(/[\n,]+/).map(c => c.replace(/\D/g, '')).filter(c => c.length === 14))];
+
+        if (cnpjs.length === 0) return alert("Nenhum CNPJ válido encontrado!");
+
+        // Setup UI
+        processando = true;
+        resultadosParaExportar = [];
+        document.getElementById('corpoTabela').innerHTML = '';
+        document.getElementById('tabelaResultados').style.display = 'table';
+        document.getElementById('statsBox').style.display = 'flex';
+        document.getElementById('btnIniciar').disabled = true;
+        document.getElementById('btnParar').style.display = 'inline-block';
+        document.getElementById('btnExcel').style.display = 'none';
+
+        let s = 0, f = 0;
+
+        for (let i = 0; i < cnpjs.length; i++) {
+            if (!processando) break;
+
+            const cnpj = cnpjs[i];
+            document.getElementById('contagem').innerText = `${i + 1} / ${cnpjs.length}`;
+
+            try {
+                const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`);
+                const data = await res.json();
+
+                const linha = {
+                    cnpj: cnpj,
+                    razao: data.razao_social || 'Não encontrado',
+                    optante: data.opcao_pelo_simples ? 'SIM' : 'NÃO',
+                    exclusao: formatarData(data.data_exclusao_do_simples)
+                };
+
+                resultadosParaExportar.push(linha);
+                adicionarNaTabela(linha);
+                s++;
+            } catch (e) {
+                f++;
+                adicionarNaTabela({cnpj, razao: 'Erro na API', optante: 'ERRO', exclusao: '-'});
+            }
+
+            document.getElementById('sucessos').innerText = s;
+            document.getElementById('falhas').innerText = f;
+
+            if (i < cnpjs.length - 1) await delay(DELAY_MS);
+        }
+
+        processando = false;
+        document.getElementById('btnIniciar').disabled = false;
+        document.getElementById('btnParar').style.display = 'none';
+        document.getElementById('btnExcel').style.display = 'inline-block';
+        alert("Processamento concluído!");
+    }
+
+    function adicionarNaTabela(item) {
+        const tbody = document.getElementById('corpoTabela');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${item.cnpj}</td>
+            <td>${item.razao}</td>
+            <td class="${item.optante === 'SIM' ? 'status-sim' : 'status-nao'}">${item.optante}</td>
+            <td>${item.exclusao}</td>
+        `;
+        tbody.prepend(tr); // Adiciona no topo para ver o progresso
+    }
+
+    function exportarParaExcel() {
+        if (resultadosParaExportar.length === 0) return;
+
+        // Cabeçalho do CSV
+        let csvContent = "\uFEFF"; // BOM para o Excel entender caracteres especiais (acentos)
+        csvContent += "CNPJ;Razão Social;Optante Simples;Data Exclusão\n";
+
+        // Linhas
+        resultadosParaExportar.forEach(r => {
+            csvContent += `"${r.cnpj}";"${r.razao}";"${r.optante}";"${r.exclusao}"\n`;
+        });
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        
+        link.setAttribute("href", url);
+        link.setAttribute("download", `resultado_simples_nacional_${new Date().getTime()}.csv`);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+</script>
+
+</body>
+</html>
